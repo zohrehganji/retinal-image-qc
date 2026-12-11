@@ -35,15 +35,15 @@ retinal-qc samples/good.png
 retinal-qc data/ --json results.json --csv results.csv --report report.html
 ```
 
-Example output (the bundled samples are synthetic fundus-like
-illustrations, not real fundus photos — real-image performance is in
-"Validation" below):
+Example output (the bundled samples are real EyePACS fundus
+photographs — see "Sample images" below for their source and expert
+labels):
 
 ```
-  97.8  good       samples/good.png
-  16.1  poor       samples/blurry.png
-  13.3  poor       samples/dark.png
-  16.8  poor       samples/low_contrast.png
+  99.2  good       samples/good.png
+  18.1  poor       samples/blurry.png
+   0.0  poor       samples/dark.png
+   8.8  poor       samples/low_contrast.png
 ```
 
 ## Use it in Python
@@ -103,6 +103,28 @@ Limitations, stated plainly:
 - Scores were validated on 718 images from the first 2,000 EyePACS train
   rows; a larger, multi-camera validation would be needed before clinical
   use.
+
+## Sample images
+
+The four images in `samples/` are real fundus photographs from the
+EyePACS training set of the Kaggle Diabetic Retinopathy Detection
+competition (2015), obtained via the `bumbledeep/eyepacs` mirror on
+Hugging Face. Each was chosen because the tool's score for it is driven
+by the defect its filename names, and its EyeQ expert label agrees with
+the verdict:
+
+| Sample | EyePACS image | EyeQ expert label | Score |
+|---|---|---|---|
+| `samples/good.png` | `1307_left` | good | 99.2 |
+| `samples/blurry.png` | `1722_left` | reject | 18.1 |
+| `samples/dark.png` | `622_left` | reject | 0.0 |
+| `samples/low_contrast.png` | `941_left` | reject | 8.8 |
+
+The photographs are EyePACS images shared for research use through the
+Kaggle competition data and its public mirrors; they are reproduced here
+only as examples, with their source named above. (An earlier version of
+this repo shipped synthetic fundus-like illustrations as samples; those
+were replaced with these real photographs.)
 
 ## Why this exists
 
