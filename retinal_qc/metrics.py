@@ -67,6 +67,44 @@ def _score(value: float, low: float, high: float) -> float:
     return 100.0 * (value - low) / (high - low)
 
 
+# Calibration, validated against expert labels (see validation/ and the
+# "Validation" section in README.md).
+#
+# Scores were calibrated on 718 EyePACS fundus photographs with EyeQ
+# expert labels (462 good / 101 usable / 155 reject). Per-metric ranges
+# were chosen on a stratified train half to maximise the good-vs-reject
+# AUC of each metric; verdict thresholds were chosen on the same train
+# half to maximise balanced accuracy across the three classes. Weights
+# were left unchanged: re-weighting did not improve train agreement.
+# These numbers are specific to EyePACS-style fundus photographs; other
+# cameras or OCT en-face images may need re-calibration.
+CALIBRATION = {
+    # (low, high) for _score(); raw metric values measured on the
+    # green channel.
+    "sharpness": (2.0, 22.0),          # Laplacian variance
+    "contrast": (7.0, 41.0),           # green-channel std
+    "vessel_visibility": (1.5, 17.0),  # mean Sobel gradient
+    "illumination_uniformity": (0.52, 0.92),
+}
+BRIGHTNESS_IDEAL = 85.0
+BRIGHTNESS_SLOPE = 1.0
+# Verdict cut-offs on the 0-100 overall score. The "acceptable" band is
+# deliberately wide: expert "usable" images overlap both neighbours, and
+# for a quality gate the costly error is calling a reject image "good"
+# (5% of rejects on held-out data, vs 40% with the old 70 cut-off).
+VERDICT_GOOD = 87.0
+VERDICT_ACCEPTABLE = 56.0
+
+
+def verdict_for(overall: float) -> str:
+    """Verdict for an overall 0-100 score."""
+    if overall >= VERDICT_GOOD:
+        return "good"
+    if overall >= VERDICT_ACCEPTABLE:
+        return "acceptable"
+    return "poor"
+
+
 def assess(path: str) -> dict:
     """Score one image and return every metric plus a verdict."""
     green = load_green_channel(path)
@@ -77,21 +115,20 @@ def assess(path: str) -> dict:
     uniformity = illumination_uniformity(green)
 
     # Brightness is best in the middle: too dark or too bright both hurt.
-    # The green channel of a fundus photo is naturally darker than a
-    # grey-scale photo, so the ideal mean sits around 80, not 110.
-    bright_score = 100.0 - min(100.0, abs(brightness - 80.0) * 1.2)
+    bright_score = 100.0 - min(
+        100.0, abs(brightness - BRIGHTNESS_IDEAL) * BRIGHTNESS_SLOPE)
 
     parts = {
-        "sharpness": _score(sharp, 30.0, 400.0),
-        "contrast": _score(contrast, 12.0, 45.0),
-        "vessel_visibility": _score(vessels, 4.0, 15.0),
-        "illumination_uniformity": uniformity * 100.0,
+        "sharpness": _score(sharp, *CALIBRATION["sharpness"]),
+        "contrast": _score(contrast, *CALIBRATION["contrast"]),
+        "vessel_visibility": _score(vessels, *CALIBRATION["vessel_visibility"]),
+        "illumination_uniformity": _score(
+            uniformity, *CALIBRATION["illumination_uniformity"]),
         "brightness": bright_score,
     }
     weights = {"sharpness": 0.30, "contrast": 0.20, "vessel_visibility": 0.25,
                "illumination_uniformity": 0.15, "brightness": 0.10}
     overall = sum(parts[k] * weights[k] for k in parts)
-    verdict = "good" if overall >= 70 else ("acceptable" if overall >= 45 else "poor")
 
     return {
         "file": path,
@@ -102,5 +139,5 @@ def assess(path: str) -> dict:
         "illumination_uniformity": round(uniformity, 3),
         "scores": {k: round(v, 1) for k, v in parts.items()},
         "overall_score": round(overall, 1),
-        "verdict": verdict,
+        "verdict": verdict_for(overall),
     }
