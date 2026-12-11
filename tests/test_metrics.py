@@ -37,25 +37,37 @@ def test_assess_returns_verdict(tmp_path):
 
 
 def test_verdict_cutoffs():
-    # Calibrated cut-offs: good >= 87, acceptable >= 56, else poor.
+    # Learned-model cut-offs: good >= 73, acceptable >= 21, else poor.
     assert verdict_for(100.0) == "good"
-    assert verdict_for(87.0) == "good"
-    assert verdict_for(86.9) == "acceptable"
-    assert verdict_for(56.0) == "acceptable"
-    assert verdict_for(55.9) == "poor"
+    assert verdict_for(73.0) == "good"
+    assert verdict_for(72.9) == "acceptable"
+    assert verdict_for(21.0) == "acceptable"
+    assert verdict_for(20.9) == "poor"
     assert verdict_for(0.0) == "poor"
 
 
+def test_probabilities_sum_to_one():
+    from retinal_qc.metrics import grade_probabilities
+
+    probs = grade_probabilities(85.0, 40.0, 20.0, 10.0, 0.85)
+    assert abs(sum(probs.values()) - 1.0) < 1e-6
+    assert set(probs) == {"good", "usable", "reject"}
+    assert all(0.0 <= v <= 1.0 for v in probs.values())
+
+
 def test_sample_images_ranked_by_quality():
-    # The bundled samples are synthetic illustrations, not real fundus
-    # photos, but their ordering must hold: the clean one scores above
-    # the degraded ones, and the blurry one scores poor.
+    # The bundled samples are synthetic fundus-like illustrations, not
+    # real fundus photos, but their ordering must hold: the clean one
+    # scores good, and every degraded one scores poor.
     from pathlib import Path
     samples = Path(__file__).resolve().parent.parent / "samples"
     scores = {p.stem: assess(str(p)) for p in samples.glob("*.png")}
+    assert scores["good"]["verdict"] == "good"
     assert scores["good"]["overall_score"] > scores["blurry"]["overall_score"]
     assert scores["good"]["overall_score"] > scores["dark"]["overall_score"]
     assert scores["good"]["overall_score"] > scores["low_contrast"]["overall_score"]
     assert scores["blurry"]["verdict"] == "poor"
+    assert scores["dark"]["verdict"] == "poor"
+    assert scores["low_contrast"]["verdict"] == "poor"
     for r in scores.values():
         assert 0 <= r["overall_score"] <= 100

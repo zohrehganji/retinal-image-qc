@@ -27,8 +27,8 @@ th{{background:#f0f0f0}}
 .poor{{color:#cf222e;font-weight:bold}}
 </style></head><body>
 <h1>Retinal Image QC Report</h1>
-<p>{n} image(s) scored. Scores are 0-100; verdicts: good (&ge;70),
-acceptable (45-70), poor (&lt;45).</p>
+<p>{n} image(s) scored. Scores are 0-100; verdicts: good (&ge;73),
+acceptable (21-73), poor (&lt;21).</p>
 <table><tr><th>Image</th><th>File</th><th>Score</th><th>Verdict</th>
 <th>Sharpness</th><th>Contrast</th><th>Vessels</th><th>Uniformity</th></tr>
 {rows}

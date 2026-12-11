@@ -1,12 +1,14 @@
 """Reproduce the EyeQ validation of retinal-image-qc.
 
-Reads the per-image results in ``validation/eyeq_results.csv`` (one row per
-image: expert label plus the score this package produced) and reports
-agreement with the expert labels: accuracy, balanced accuracy, the
-confusion matrix, and the AUC for good-vs-reject. It also repeats the
-numbers on the stratified 50/50 train/test split (seed 42) that the
-calibration in ``retinal_qc/metrics.py`` was tuned on, so the held-out
-figures can be checked without re-running the whole calibration.
+Reads the per-image raw metrics in ``validation/eyeq_results.csv`` (one
+row per image: expert label plus the five metrics this package computed)
+and scores them with the model shipped in ``retinal_qc/metrics.py``, then
+reports agreement with the expert labels: accuracy, balanced accuracy,
+the confusion matrix, the AUC for good-vs-reject, and the reject-called-
+good rate — plus the binary QC-gate figures (reject vs usable+good).
+It also repeats the numbers on the stratified 50/50 train/test split
+(seed 42) that the model was trained on, so the held-out figures can be
+checked without re-running the training.
 
 With ``--rescore`` it scores the images again from scratch instead of
 reading the CSV. That needs the images and a manifest CSV with
@@ -40,22 +42,35 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+from retinal_qc.metrics import (  # noqa: E402
+    BINARY_REJECT_THRESHOLD, score_from_metrics,
+)
+
 CLASSES = ["good", "usable", "reject"]
 VERDICTS = ["good", "acceptable", "poor"]
 # EyeQ label -> the verdict this tool should ideally produce.
 EXPECTED = {"good": "good", "usable": "acceptable", "reject": "poor"}
 
 
+def _row_from_metrics(r: dict) -> dict:
+    scored = score_from_metrics(
+        float(r["brightness"]), float(r["contrast"]),
+        float(r["sharpness"]), float(r["vessel_visibility"]),
+        float(r["illumination_uniformity"]))
+    return {
+        "file": r["file"],
+        "expert": r["expert_label"],
+        "overall": scored["overall_score"],
+        "verdict": scored["verdict"],
+        "p_reject": scored["probabilities"]["reject"],
+    }
+
+
 def read_results_csv(path: Path) -> list[dict]:
     rows = []
     with open(path, newline="") as fh:
         for r in csv.DictReader(fh):
-            rows.append({
-                "file": r["file"],
-                "expert": r["expert_label"],
-                "overall": float(r["overall_score"]),
-                "verdict": r["verdict"],
-            })
+            rows.append(_row_from_metrics(r))
     return rows
 
 
@@ -71,6 +86,7 @@ def rescore(images_dir: Path, manifest: Path) -> list[dict]:
                 "expert": r["expert_label"],
                 "overall": result["overall_score"],
                 "verdict": result["verdict"],
+                "p_reject": result["probabilities"]["reject"],
             })
     return rows
 
@@ -99,6 +115,12 @@ def report(rows: list[dict], label: str) -> None:
     bal_acc = sum(recalls) / len(recalls)
     rej_as_good = cm[("reject", "good")] / sum(
         cm[("reject", v)] for v in VERDICTS)
+    # Binary QC gate: reject vs usable+good at the tuned P(reject) cut-off.
+    yb = [1 if r["expert"] == "reject" else 0 for r in rows]
+    pred = [1 if r["p_reject"] >= BINARY_REJECT_THRESHOLD else 0 for r in rows]
+    bin_acc = sum(1 for a, p in zip(yb, pred) if a == p) / len(rows)
+    sens = sum(1 for a, p in zip(yb, pred) if a == 1 and p == 1) / sum(yb)
+    spec = sum(1 for a, p in zip(yb, pred) if a == 0 and p == 0) / (len(yb) - sum(yb))
     print(f"--- {label} (n={len(rows)}) ---")
     print("expert \\ predicted | " + " | ".join(f"{v:>10}" for v in VERDICTS))
     for expert in CLASSES:
@@ -108,6 +130,9 @@ def report(rows: list[dict], label: str) -> None:
     print(f"balanced accuracy: {bal_acc:.3f}")
     print(f"AUC good-vs-reject: {auc_good_vs_reject(rows):.3f}")
     print(f"reject called good: {rej_as_good:.1%}")
+    print(f"binary gate (P(reject) >= {BINARY_REJECT_THRESHOLD}): "
+          f"accuracy {bin_acc:.3f}, sensitivity {sens:.3f}, "
+          f"specificity {spec:.3f}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
 
     report(rows, "all images")
 
-    # The split the calibration was tuned on: stratified 50/50, seed 42.
+    # The split the model was trained on: stratified 50/50, seed 42.
     rng = random.Random(42)
     by_class: dict[str, list[dict]] = {c: [] for c in CLASSES}
     for r in rows:
@@ -141,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
         half = len(lst) // 2
         train += lst[:half]
         test += lst[half:]
-    report(train, "train half (calibration tuned here)")
+    report(train, "train half (model trained here)")
     report(test, "test half (held out)")
     return 0
 

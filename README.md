@@ -35,14 +35,15 @@ retinal-qc samples/good.png
 retinal-qc data/ --json results.json --csv results.csv --report report.html
 ```
 
-Example output (the bundled samples are synthetic illustrations, not real
-fundus photos — real-image performance is in "Validation" below):
+Example output (the bundled samples are synthetic fundus-like
+illustrations, not real fundus photos — real-image performance is in
+"Validation" below):
 
 ```
-  78.3  acceptable samples/good.png
-  40.7  poor       samples/blurry.png
-  57.1  acceptable samples/dark.png
-  58.1  acceptable samples/low_contrast.png
+  97.8  good       samples/good.png
+  16.1  poor       samples/blurry.png
+  13.3  poor       samples/dark.png
+  16.8  poor       samples/low_contrast.png
 ```
 
 ## Use it in Python
@@ -56,34 +57,46 @@ print(result["overall_score"], result["verdict"])
 
 ## Validation
 
-The score ranges and verdict cut-offs are calibrated against expert
-labels, not guessed. On 718 EyePACS fundus photographs with EyeQ expert
-labels (462 good / 101 usable / 155 reject), using a stratified 50/50
-train/test split (seed 42; thresholds tuned on the train half only):
+The score comes from a small learned model, not from hand-picked
+thresholds: a multinomial logistic regression on six features derived
+from the five metrics (log sharpness, contrast, log vessel visibility,
+illumination uniformity, |brightness − 85|, and raw brightness), L2 = 1.0,
+inverse-frequency class weights, trained in NumPy only. The runtime still
+needs just NumPy and Pillow, because the learned coefficients are baked
+into `retinal_qc/metrics.py` — there is no model file to download. The
+0–100 score is 100 × (P(good) + 0.5 × P(usable)), so it reads as "how
+likely this image is usable, and how good it is".
 
-| | Accuracy | Balanced accuracy | AUC good-vs-reject |
-|---|---|---|---|
-| Before calibration (heuristic thresholds) | 0.29 | — | 0.88 |
-| After calibration, held-out test half (n=360) | 0.57 | 0.57 | 0.88 |
+On 718 EyePACS fundus photographs with EyeQ expert labels (462 good /
+101 usable / 155 reject), using a stratified 50/50 train/test split
+(seed 42; the model and its cut-offs were fit on the train half only):
 
-The headline accuracy looks modest because the middle "usable" class
-overlaps both neighbours — only 37 of 51 held-out usable images were
-called acceptable. What the calibration did fix is the costly error: with
-the old thresholds 40% of expert-rejected images were scored "good";
-after calibration only 5% are. The tool is a conservative quality gate,
-not a diagnosis: it would rather flag a usable image for review than pass
-a bad one.
+| | Accuracy | Balanced accuracy | AUC good-vs-reject | Reject called good |
+|---|---|---|---|---|
+| Hand-tuned thresholds (before) | 0.57 | 0.57 | 0.88 | 5.1% |
+| Logistic regression, held-out test half (n=360) | 0.71 | 0.71 | 0.97 | 3.8% |
+
+As a binary QC gate (reject vs usable+good, P(reject) ≥ 0.32), the
+held-out half gives accuracy 0.90, sensitivity 0.82, specificity 0.93.
+
+The headline accuracy is still modest because the middle "usable" class
+overlaps both neighbours — 46 of 51 held-out usable images were called
+acceptable. What the model fixed is the ranking: it separates good from
+reject far better than the old thresholds (AUC 0.97 vs 0.88), and it
+rarely passes a rejected image as good (3.8%).
 
 Reproduce it with `python scripts/validate.py` (reads
-`validation/eyeq_results.csv`, the per-image results). The images
-themselves are not in this repo; `scripts/validate.py` documents how they
-were obtained and matched to the labels.
+`validation/eyeq_results.csv`, the per-image raw metrics) and retrain it
+with `python scripts/train_model.py`. The images themselves are not in
+this repo; `scripts/validate.py` documents how they were obtained and
+matched to the labels.
 
 Limitations, stated plainly:
 
-- Calibration is specific to EyePACS-style fundus photographs from one
-  camera population. Other cameras, ultra-widefield images, and OCT
-  en-face images have not been validated — expect the cut-offs to shift.
+- The model is specific to EyePACS-style fundus photographs from one
+  camera population, and it was trained on only 358 images. Other
+  cameras, ultra-widefield images, and OCT en-face images have not been
+  validated — expect the cut-offs to shift.
 - The "usable" class is genuinely hard: experts themselves disagree most
   on borderline images, and five hand-crafted metrics cannot see field
   defects or artefacts the way a human can.
