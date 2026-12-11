@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retinal-image-qc"
+version = "0.1.0"
+description = "Fast, dependency-light quality scoring for fundus and OCT en-face images"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [{name = "Zohreh Ganji"}]
+dependencies = ["numpy", "Pillow"]
+
+[project.scripts]
+retinal-qc = "retinal_qc.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["retinal_qc*"]
