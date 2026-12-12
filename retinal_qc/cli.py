@@ -29,7 +29,8 @@ def collect(paths: list[str]) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="retinal-qc",
-        description="Score the quality of fundus / OCTA en-face images.")
+        description="Score the quality of fundus / OCTA en-face / "
+                    "structural OCT B-scan images.")
     parser.add_argument("paths", nargs="+", help="image file(s) or folder(s)")
     parser.add_argument("--json", dest="json_out", help="write results as JSON")
     parser.add_argument("--csv", dest="csv_out", help="write results as CSV")
@@ -54,15 +55,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(results, indent=2))
     if args.csv_out:
+        # B-scan metric columns stay blank for en-face images.
+        bscan_keys = ["snr", "noise", "layer_sharpness", "band_contrast",
+                      "shadow_fraction", "band_occupancy", "band_position",
+                      "band_brightness"]
         with open(args.csv_out, "w", newline="") as fh:
             writer = csv.DictWriter(
                 fh, fieldnames=["file", "modality", "overall_score",
                                 "verdict", "brightness", "contrast",
                                 "sharpness", "vessel_visibility",
-                                "illumination_uniformity"])
+                                "illumination_uniformity"] + bscan_keys)
             writer.writeheader()
             for r in results:
-                writer.writerow({k: r[k] for k in writer.fieldnames})
+                row = {k: r[k] for k in writer.fieldnames
+                       if k in r}
+                row.update(r.get("bscan_metrics", {}))
+                writer.writerow(row)
     if args.report:
         write_html_report(results, args.report)
         print(f"Report written to {args.report}")

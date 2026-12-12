@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "retinal-image-qc"
 version = "0.1.0"
-description = "Fast, dependency-light quality scoring for fundus and OCTA en-face images"
+description = "Fast, dependency-light quality scoring for fundus, OCTA en-face and structural OCT B-scan images"
 readme = "README.md"
 requires-python = ">=3.9"
 license = {text = "MIT"}

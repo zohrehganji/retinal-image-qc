@@ -56,10 +56,11 @@ def test_probabilities_sum_to_one():
 
 
 def test_sample_images_ranked_by_quality():
-    # The bundled samples are real photographs (EyePACS fundus photos
-    # and FOCTAIR/sOCTA OCTA en-face images), not synthetic
-    # illustrations, and their ordering must hold: the clean ones score
-    # good, and every degraded one scores poor.
+    # The bundled samples are real images (EyePACS fundus photos,
+    # FOCTAIR/sOCTA OCTA en-face images and OIMHS structural OCT
+    # B-scans), not synthetic illustrations, and their ordering must
+    # hold: the clean ones score good, and every degraded one scores
+    # poor.
     from pathlib import Path
     samples = Path(__file__).resolve().parent.parent / "samples"
     scores = {p.stem: assess(str(p)) for p in samples.glob("*.png")}
@@ -74,6 +75,12 @@ def test_sample_images_ranked_by_quality():
     assert scores["octa_good"]["verdict"] == "good"
     assert scores["octa_poor"]["modality"] == "octa"
     assert scores["octa_poor"]["verdict"] == "poor"
+    assert scores["oct_bscan_good"]["modality"] == "bscan"
+    assert scores["oct_bscan_good"]["verdict"] == "good"
+    assert scores["oct_bscan_poor"]["modality"] == "bscan"
+    assert scores["oct_bscan_poor"]["verdict"] == "poor"
+    assert (scores["oct_bscan_good"]["overall_score"]
+            > scores["oct_bscan_poor"]["overall_score"])
     for r in scores.values():
         assert 0 <= r["overall_score"] <= 100
 
@@ -104,3 +111,31 @@ def test_modality_detection():
     # (e.g. a red-free fundus photograph).
     assert detect_modality(np.zeros((64, 64, 3), dtype=np.float32),
                            20.0) == "fundus"
+    # Grayscale image with a bright horizontal band -> B-scan, even
+    # when its vessel visibility is in the OCTA range.
+    bscan = np.zeros((256, 256, 3), dtype=np.float32)
+    bscan[100:140, :, :] = 180.0
+    assert detect_modality(bscan, 120.0) == "bscan"
+
+
+def test_bscan_model_probabilities_sum_to_one():
+    from retinal_qc.metrics import bscan_probabilities
+
+    probs = bscan_probabilities({
+        "snr": 3.5, "noise": 26.0, "layer_sharpness": 29.0,
+        "band_contrast": 43.0, "shadow_fraction": 0.01,
+        "band_occupancy": 0.25, "band_position": 0.37,
+        "band_brightness": 133.0,
+    })
+    assert abs(sum(probs.values()) - 1.0) < 1e-6
+    assert set(probs) == {"good", "usable", "reject"}
+    assert all(0.0 <= v <= 1.0 for v in probs.values())
+
+
+def test_bscan_metrics_on_flat_image():
+    from retinal_qc.metrics import bscan_metrics
+
+    m = bscan_metrics(np.full((128, 128), 100.0, dtype=np.float32))
+    assert m["snr"] == 0.0
+    assert m["noise"] == 0.0
+    assert m["shadow_fraction"] == 0.0

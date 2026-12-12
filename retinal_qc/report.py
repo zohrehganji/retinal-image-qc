@@ -8,11 +8,16 @@ from pathlib import Path
 
 from PIL import Image
 
+from .metrics import (
+    BSCAN_VERDICT_ACCEPTABLE, BSCAN_VERDICT_GOOD, OCTA_VERDICT_ACCEPTABLE,
+    OCTA_VERDICT_GOOD, VERDICT_ACCEPTABLE, VERDICT_GOOD,
+)
+
 ROW = """<tr>
 <td><img src="data:image/jpeg;base64,{thumb}" width="160"></td>
 <td>{file}</td><td>{modality}</td><td>{score}</td>
 <td class="{verdict}">{verdict}</td>
-<td>{sharp}</td><td>{contrast}</td><td>{vessels}</td><td>{uniformity}</td>
+<td>{key_metrics}</td>
 </tr>"""
 
 PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8">
@@ -28,10 +33,12 @@ th{{background:#f0f0f0}}
 </style></head><body>
 <h1>Retinal Image QC Report</h1>
 <p>{n} image(s) scored. Scores are 0-100; verdict cut-offs depend on the
-detected modality (fundus: good &ge;73, acceptable 21-73, poor &lt;21;
-OCTA: good &ge;65, acceptable 27-65, poor &lt;27).</p>
+detected modality (fundus: good &ge;{fg:.0f}, acceptable {fa:.0f}-{fg:.0f},
+poor &lt;{fa:.0f}; OCTA: good &ge;{og:.0f}, acceptable {oa:.0f}-{og:.0f},
+poor &lt;{oa:.0f}; B-scan: good &ge;{bg:.0f}, acceptable {ba:.0f}-{bg:.0f},
+poor &lt;{ba:.0f}).</p>
 <table><tr><th>Image</th><th>File</th><th>Modality</th><th>Score</th><th>Verdict</th>
-<th>Sharpness</th><th>Contrast</th><th>Vessels</th><th>Uniformity</th></tr>
+<th>Key metrics</th></tr>
 {rows}
 </table></body></html>"""
 
@@ -44,6 +51,17 @@ def _thumbnail(path: str) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def _key_metrics(r: dict) -> str:
+    if r.get("modality") == "bscan" and "bscan_metrics" in r:
+        m = r["bscan_metrics"]
+        return (f"SNR {m['snr']:.2f} · noise {m['noise']:.1f} · "
+                f"layer sharpness {m['layer_sharpness']:.1f} · "
+                f"shadow {m['shadow_fraction']:.1%}")
+    return (f"sharpness {r['sharpness']} · contrast {r['contrast']} · "
+            f"vessels {r['vessel_visibility']} · "
+            f"uniformity {r['illumination_uniformity']}")
+
+
 def write_html_report(results: list[dict], out_path: str) -> None:
     rows = []
     for r in results:
@@ -54,7 +72,9 @@ def write_html_report(results: list[dict], out_path: str) -> None:
         rows.append(ROW.format(
             thumb=thumb, file=Path(r["file"]).name,
             modality=r.get("modality", "fundus"), score=r["overall_score"],
-            verdict=r["verdict"], sharp=r["sharpness"], contrast=r["contrast"],
-            vessels=r["vessel_visibility"],
-            uniformity=r["illumination_uniformity"]))
-    Path(out_path).write_text(PAGE.format(n=len(results), rows="\n".join(rows)))
+            verdict=r["verdict"], key_metrics=_key_metrics(r)))
+    Path(out_path).write_text(PAGE.format(
+        n=len(results), rows="\n".join(rows),
+        fg=VERDICT_GOOD, fa=VERDICT_ACCEPTABLE,
+        og=OCTA_VERDICT_GOOD, oa=OCTA_VERDICT_ACCEPTABLE,
+        bg=BSCAN_VERDICT_GOOD, ba=BSCAN_VERDICT_ACCEPTABLE))

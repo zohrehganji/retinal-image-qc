@@ -75,7 +75,7 @@ def softmax(z):
     return e / e.sum(axis=1, keepdims=True)
 
 
-def train_lr(X, y):
+def train_lr(X, y, l2=L2):
     n, d = X.shape
     counts = np.bincount(y, minlength=3)
     cw = len(y) / (3.0 * counts)
@@ -87,7 +87,7 @@ def train_lr(X, y):
     for _ in range(EPOCHS):
         P = softmax(X @ W + b)
         G = (P - Y) * w[:, None] / n
-        W -= LEARNING_RATE * (X.T @ G + (L2 / n) * W)
+        W -= LEARNING_RATE * (X.T @ G + (l2 / n) * W)
         b -= LEARNING_RATE * G.sum(axis=0)
     return W, b
 

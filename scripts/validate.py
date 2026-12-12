@@ -1,4 +1,4 @@
-"""Reproduce the EyeQ fundus and sOCTA OCTA validation of retinal-image-qc.
+"""Reproduce the EyeQ fundus, sOCTA OCTA and OIMHS B-scan validation.
 
 Reads the per-image raw metrics in ``validation/eyeq_results.csv`` (fundus,
 one row per image: expert label plus the five metrics this package
@@ -17,6 +17,12 @@ the OCTA model and its cut-offs, plus the fundus model on the same rows
 to show the saturation it fixes. The OCTA model was trained on
 ``validation/socta_results.csv`` (the sOCTA train split), so the test
 split is held out.
+
+With ``--bscan-csv`` it additionally reports the structural OCT B-scan
+validation: ``validation/bscan_results.csv`` (OIMHS rows) scored with
+the B-scan model, split by eye (see ``bscan_eye_split``) so the
+held-out half is eyes the model never saw. It also checks that every
+row routes to the B-scan model under the modality rule.
 
 With ``--rescore`` it scores the images again from scratch instead of
 reading the CSV. That needs the images and a manifest CSV with
@@ -48,6 +54,15 @@ and belong to their original datasets):
   its test split, except outstanding, which has only 412 test images
   (n=1,412; ``validation/socta_test_results.csv``), sampled with seed
   42. The images were scored with ``scripts/score_octa.py``.
+* B-scan labels and images: the OIMHS dataset (Ye et al., Scientific
+  Data 2023, doi:10.1038/s41597-023-02675-1; Figshare
+  doi:10.6084/m9.figshare.23508453, CC0) — 3,859 structural OCT
+  B-scans from 125 eyes of 119 macular-hole patients (Spectralis),
+  each graded on low signal strength, signal shield and image blur
+  (1 = defect present in the file; see ``scripts/score_bscan.py``).
+  Grades here are by defect count: 0 -> good, 1 -> usable,
+  2-3 -> reject. All 3,859 images were scored with
+  ``scripts/score_bscan.py`` into ``validation/bscan_results.csv``.
 """
 
 from __future__ import annotations
@@ -63,9 +78,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from retinal_qc.metrics import (  # noqa: E402
-    BINARY_REJECT_THRESHOLD, MODEL, MODEL_OCTA,
-    OCTA_BINARY_REJECT_THRESHOLD, OCTA_VERDICT_ACCEPTABLE,
-    OCTA_VERDICT_GOOD, score_from_metrics,
+    BINARY_REJECT_THRESHOLD, BSCAN_BINARY_REJECT_THRESHOLD, MODEL,
+    MODEL_OCTA, OCTA_BINARY_REJECT_THRESHOLD, OCTA_VERDICT_ACCEPTABLE,
+    OCTA_VERDICT_GOOD, score_bscan, score_from_metrics,
 )
 
 CLASSES = ["good", "usable", "reject"]
@@ -100,6 +115,61 @@ def read_results_csv(path: Path, model: dict | None = None,
             rows.append(_row_from_metrics(r, model, verdict_good,
                                           verdict_acceptable))
     return rows
+
+
+BSCAN_METRIC_KEYS = ["snr", "noise", "layer_sharpness", "band_contrast",
+                     "shadow_fraction", "band_occupancy", "band_position",
+                     "band_brightness"]
+
+
+def read_bscan_csv(path: Path) -> list[dict]:
+    """OIMHS rows scored with the shipped B-scan model."""
+    rows = []
+    with open(path, newline="") as fh:
+        for r in csv.DictReader(fh):
+            scored = score_bscan({k: float(r[k])
+                                  for k in BSCAN_METRIC_KEYS})
+            rows.append({
+                "file": r["file"],
+                "eye": int(r["eye"]),
+                "expert": r["expert_label"],
+                "overall": scored["overall_score"],
+                "verdict": scored["verdict"],
+                "p_reject": scored["probabilities"]["reject"],
+                "row_col_std": float(r["row_col_std"]),
+                "channel_diff": float(r["channel_diff"]),
+            })
+    return rows
+
+
+def bscan_eye_split(rows: list[dict], seed: int = 42):
+    """Split B-scan rows by eye, stratified by eye defect burden.
+
+    B-scans from one eye are adjacent slices of one volume, so the
+    split is by eye: no eye appears in both halves. Eyes are
+    stratified as all-good / <=25% defect images / >25% and split
+    50/50 within each stratum. Rows need ``eye`` and ``expert`` keys.
+    """
+    by_eye: dict[int, list[dict]] = {}
+    for r in rows:
+        by_eye.setdefault(r["eye"], []).append(r)
+    strata: dict[str, list[int]] = {"all_good": [], "low": [], "high": []}
+    for eye, rs in by_eye.items():
+        frac = sum(1 for r in rs if r["expert"] != "good") / len(rs)
+        key = "all_good" if frac == 0 else "low" if frac <= 0.25 else "high"
+        strata[key].append(eye)
+    rng = random.Random(seed)
+    train_eyes: set[int] = set()
+    test_eyes: set[int] = set()
+    for eyes in strata.values():
+        eyes = sorted(eyes)
+        rng.shuffle(eyes)
+        half = len(eyes) // 2
+        train_eyes.update(eyes[:half])
+        test_eyes.update(eyes[half:])
+    train = [r for r in rows if r["eye"] in train_eyes]
+    test = [r for r in rows if r["eye"] in test_eyes]
+    return train, test
 
 
 def rescore(images_dir: Path, manifest: Path) -> list[dict]:
@@ -174,6 +244,12 @@ def main(argv: list[str] | None = None) -> int:
                              "the OCTA model (use --no-octa to skip)")
     parser.add_argument("--no-octa", action="store_true",
                         help="skip the OCTA validation report")
+    parser.add_argument("--bscan-csv", type=Path,
+                        default=REPO_ROOT / "validation" / "bscan_results.csv",
+                        help="OIMHS B-scan metrics CSV; reported with "
+                             "the B-scan model (use --no-bscan to skip)")
+    parser.add_argument("--no-bscan", action="store_true",
+                        help="skip the B-scan validation report")
     parser.add_argument("--rescore", action="store_true",
                         help="score images again instead of reading the CSV")
     parser.add_argument("--images", type=Path, help="image folder for --rescore")
@@ -213,6 +289,19 @@ def main(argv: list[str] | None = None) -> int:
         # The fundus model on the same OCTA rows: the saturation it fixes.
         fundus_rows = read_results_csv(args.octa_csv, model=MODEL)
         report(fundus_rows, "OCTA test split (fundus model, for comparison)")
+
+    if not args.no_bscan and args.bscan_csv.exists():
+        bscan_rows = read_bscan_csv(args.bscan_csv)
+        routed = sum(1 for r in bscan_rows
+                     if (r["channel_diff"] < 1.0 and r["row_col_std"] > 2.2)
+                     or r["row_col_std"] > 4.0)
+        print(f"B-scan routing check: {routed}/{len(bscan_rows)} OIMHS "
+              f"images route to the B-scan model")
+        btrain, btest = bscan_eye_split(bscan_rows)
+        report(btrain, "B-scan train half (model trained here)",
+               binary_threshold=BSCAN_BINARY_REJECT_THRESHOLD)
+        report(btest, "B-scan test half (held-out eyes)",
+               binary_threshold=BSCAN_BINARY_REJECT_THRESHOLD)
     return 0
 
 
