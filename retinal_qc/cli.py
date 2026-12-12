@@ -29,7 +29,7 @@ def collect(paths: list[str]) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="retinal-qc",
-        description="Score the quality of fundus / OCT en-face images.")
+        description="Score the quality of fundus / OCTA en-face images.")
     parser.add_argument("paths", nargs="+", help="image file(s) or folder(s)")
     parser.add_argument("--json", dest="json_out", help="write results as JSON")
     parser.add_argument("--csv", dest="csv_out", help="write results as CSV")
@@ -56,9 +56,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.csv_out:
         with open(args.csv_out, "w", newline="") as fh:
             writer = csv.DictWriter(
-                fh, fieldnames=["file", "overall_score", "verdict",
-                                "brightness", "contrast", "sharpness",
-                                "vessel_visibility", "illumination_uniformity"])
+                fh, fieldnames=["file", "modality", "overall_score",
+                                "verdict", "brightness", "contrast",
+                                "sharpness", "vessel_visibility",
+                                "illumination_uniformity"])
             writer.writeheader()
             for r in results:
                 writer.writerow({k: r[k] for k in writer.fieldnames})

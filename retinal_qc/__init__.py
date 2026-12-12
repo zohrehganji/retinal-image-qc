@@ -1,4 +1,4 @@
-"""retinal-image-qc: fast, dependency-light quality scoring for fundus and OCT images."""
+"""retinal-image-qc: fast, dependency-light quality scoring for fundus and OCTA images."""
 
 from .metrics import assess
 

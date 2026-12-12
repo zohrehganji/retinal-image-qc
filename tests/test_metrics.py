@@ -56,9 +56,10 @@ def test_probabilities_sum_to_one():
 
 
 def test_sample_images_ranked_by_quality():
-    # The bundled samples are synthetic fundus-like illustrations, not
-    # real fundus photos, but their ordering must hold: the clean one
-    # scores good, and every degraded one scores poor.
+    # The bundled samples are real photographs (EyePACS fundus photos
+    # and FOCTAIR/sOCTA OCTA en-face images), not synthetic
+    # illustrations, and their ordering must hold: the clean ones score
+    # good, and every degraded one scores poor.
     from pathlib import Path
     samples = Path(__file__).resolve().parent.parent / "samples"
     scores = {p.stem: assess(str(p)) for p in samples.glob("*.png")}
@@ -69,5 +70,37 @@ def test_sample_images_ranked_by_quality():
     assert scores["blurry"]["verdict"] == "poor"
     assert scores["dark"]["verdict"] == "poor"
     assert scores["low_contrast"]["verdict"] == "poor"
+    assert scores["octa_good"]["modality"] == "octa"
+    assert scores["octa_good"]["verdict"] == "good"
+    assert scores["octa_poor"]["modality"] == "octa"
+    assert scores["octa_poor"]["verdict"] == "poor"
     for r in scores.values():
         assert 0 <= r["overall_score"] <= 100
+
+
+def test_octa_model_probabilities_sum_to_one():
+    from retinal_qc.metrics import MODEL_OCTA, grade_probabilities
+
+    probs = grade_probabilities(85.0, 57.0, 9000.0, 200.0, 0.85,
+                                model=MODEL_OCTA)
+    assert abs(sum(probs.values()) - 1.0) < 1e-6
+    assert set(probs) == {"good", "usable", "reject"}
+    assert all(0.0 <= v <= 1.0 for v in probs.values())
+
+
+def test_modality_detection():
+    from retinal_qc.metrics import detect_modality
+
+    # Grayscale image with OCTA-like vessel contrast -> OCTA.
+    assert detect_modality(np.zeros((64, 64, 3), dtype=np.float32),
+                           200.0) == "octa"
+    # Colour image with fundus-like vessel contrast -> fundus, even
+    # when the vessels are strong for a fundus photo.
+    rgb = np.zeros((64, 64, 3), dtype=np.float32)
+    rgb[:, :, 0] = 120.0
+    rgb[:, :, 1] = 60.0
+    assert detect_modality(rgb, 25.0) == "fundus"
+    # Grayscale image with fundus-like vessel contrast -> fundus
+    # (e.g. a red-free fundus photograph).
+    assert detect_modality(np.zeros((64, 64, 3), dtype=np.float32),
+                           20.0) == "fundus"

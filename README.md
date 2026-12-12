@@ -1,7 +1,7 @@
 # Retinal Image QC
 
 A fast, dependency-light tool that scores the quality of fundus photographs
-and OCT en-face images — before they reach your segmentation or AI model.
+and OCTA en-face images — before they reach your segmentation or AI model.
 
 It gives every image an **overall score (0–100)** and a verdict
 (**good / acceptable / poor**), plus the five metrics behind the score:
@@ -36,7 +36,7 @@ retinal-qc data/ --json results.json --csv results.csv --report report.html
 ```
 
 Example output (the bundled samples are real photographs — fundus
-images from EyePACS and one OCTA en-face image from FOCTAIR; see
+images from EyePACS and OCTA en-face images from FOCTAIR and sOCTA; see
 "Sample images" below for their sources):
 
 ```
@@ -44,7 +44,8 @@ images from EyePACS and one OCTA en-face image from FOCTAIR; see
   18.1  poor       samples/blurry.png
    0.0  poor       samples/dark.png
    8.8  poor       samples/low_contrast.png
- 100.0  good       samples/oct_good.png
+  96.5  good       samples/octa_good.png
+   0.0  poor       samples/octa_poor.png
 ```
 
 ## Use it in Python
@@ -58,8 +59,8 @@ print(result["overall_score"], result["verdict"])
 
 ## Validation
 
-The score comes from a small learned model, not from hand-picked
-thresholds: a multinomial logistic regression on six features derived
+The score comes from small learned models, not from hand-picked
+thresholds: multinomial logistic regressions on six features derived
 from the five metrics (log sharpness, contrast, log vessel visibility,
 illumination uniformity, |brightness − 85|, and raw brightness), L2 = 1.0,
 inverse-frequency class weights, trained in NumPy only. The runtime still
@@ -67,6 +68,18 @@ needs just NumPy and Pillow, because the learned coefficients are baked
 into `retinal_qc/metrics.py` — there is no model file to download. The
 0–100 score is 100 × (P(good) + 0.5 × P(usable)), so it reads as "how
 likely this image is usable, and how good it is".
+
+There are two models because the two modalities barely overlap in metric
+range. The tool detects the modality from the image itself: OCTA
+en-face images are grayscale vessel maps (R = G = B) with vessel
+visibility far above the fundus range (min ~111 across 3,212 sampled
+sOCTA images vs max ~31 across 718 EyeQ fundus photographs), so an
+image counts as OCTA when it is grayscale with clearly OCTA-like
+vessel contrast, or when its vessel visibility is far beyond anything
+a fundus photo reaches. A grayscale fundus photograph (e.g. red-free)
+has fundus-like vessel visibility and is still scored as fundus.
+
+### Fundus
 
 On 718 EyePACS fundus photographs with EyeQ expert labels (462 good /
 101 usable / 155 reject), using a stratified 50/50 train/test split
@@ -92,31 +105,59 @@ with `python scripts/train_model.py`. The images themselves are not in
 this repo; `scripts/validate.py` documents how they were obtained and
 matched to the labels.
 
+### OCTA
+
+The fundus model does **not** transfer to OCTA: on 2,912 sampled sOCTA
+images it scores 99.9% of them exactly 100.0 "good", including every
+ungradable one (accuracy 0.29, AUC 0.50 — chance). So OCTA images get
+their own model, trained on 1,500 sOCTA 3×3 mm images with expert
+labels (500 outstanding / 500 gradable / 500 ungradable; Wang et al.,
+arXiv:2107.10476; Zenodo 10.5281/zenodo.5075429, CC BY 4.0), using the
+dataset's own train/test split. On the held-out sOCTA test split
+(n=1,412; 412 outstanding / 500 gradable / 500 ungradable):
+
+| | Accuracy | Balanced accuracy | AUC good-vs-reject | Reject called good |
+|---|---|---|---|---|
+| Fundus model on OCTA (before) | 0.29 | 0.33 | 0.50 | 100% |
+| OCTA model, held-out test split | 0.67 | 0.68 | 0.95 | 7.8% |
+
+As a binary QC gate (ungradable vs gradable+outstanding,
+P(reject) ≥ 0.28), the held-out split gives accuracy 0.78,
+sensitivity 0.83, specificity 0.75.
+
+A single combined model trained on fundus + OCTA together was tried
+and was worse on both modalities (fundus test 0.62 / 0.49 / 0.83;
+OCTA test 0.55 / 0.55 / 0.87), so the two models stay separate.
+
+Reproduce it with `python scripts/validate.py` (which also reports the
+OCTA figures from `validation/socta_test_results.csv`) and retrain it
+with `python scripts/train_oct_model.py`. The OCTA metrics CSVs were
+built with `scripts/score_octa.py` from a 500-per-class sample of the
+sOCTA train split and the corresponding test-split sample (seed 42);
+`scripts/validate.py` documents the sources and the class mapping
+(folder 0 = ungradable, 1 = gradable, 2 = outstanding).
+
 Limitations, stated plainly:
 
-- The model is specific to EyePACS-style fundus photographs from one
-  camera population, and it was trained on only 358 images. Other
+- The fundus model is specific to EyePACS-style fundus photographs from
+  one camera population, and it was trained on only 358 images. Other
   cameras and ultra-widefield images have not been validated — expect
   the cut-offs to shift.
-- **The model does not transfer to OCT en-face images.** Its five
-  metrics sit far outside the fundus training range on OCTA images
-  (e.g. vessel visibility ~120–235 here vs ~5–20 for fundus), so the
-  logistic regression saturates: all 172 en-face OCTA images in the
-  FOCTAIR dataset score exactly 100.0 "good", including the 28 the
-  dataset labels as containing artifacts, and four further OCTA panels
-  from the OCTAGON dataset score 100.0 as well. The tool therefore
-  cannot currently distinguish good from poor OCTA images — OCT
-  scoring is unvalidated and would need re-training on labelled OCTA
-  data. The single OCT sample below is shown only as an example of the
-  tool running on a real OCTA image, not as a validated result, and no
-  "poor" OCT sample is shipped because no obtainable real OCTA image
-  scores low under this model.
-- The "usable" class is genuinely hard: experts themselves disagree most
-  on borderline images, and five hand-crafted metrics cannot see field
-  defects or artefacts the way a human can.
-- Scores were validated on 718 images from the first 2,000 EyePACS train
-  rows; a larger, multi-camera validation would be needed before clinical
-  use.
+- The OCTA model was trained on 3×3 mm sOCTA images only. On a 300-
+  image sample of 6×6 mm sOCTA test images it keeps its ranking
+  (AUC 0.90) but its accuracy drops to 0.54 and its binary-gate
+  sensitivity to 0.63 — 6×6 mm images should be treated as
+  weakly validated.
+- The "usable" / "gradable" middle class is genuinely hard: experts
+  themselves disagree most on borderline images, and five hand-crafted
+  metrics cannot see field defects or artefacts the way a human can.
+- **Structural OCT is not covered.** The tool scores fundus photographs
+  and OCTA en-face images only. Structural OCT (B-scans and structural
+  en-face projections) has not been validated and is not supported —
+  do not use it for B-scans.
+- Scores were validated on 718 fundus images from the first 2,000
+  EyePACS train rows and on 2,912 sampled sOCTA images; a larger,
+  multi-camera validation would be needed before clinical use.
 
 ## Sample images
 
@@ -140,26 +181,36 @@ only as examples, with their source named above. (An earlier version of
 this repo shipped synthetic fundus-like illustrations as samples; those
 were replaced with these real photographs.)
 
-### OCT sample
+### OCTA samples
 
-`samples/oct_good.png` is a real en-face OCT angiography (OCTA) image
+`samples/octa_good.png` is a real en-face OCT angiography (OCTA) image
 of the superficial capillary plexus (3 × 3 mm), from a healthy eye with
 no artifacts:
 
 | Sample | Source image | Score |
 |---|---|---|
-| `samples/oct_good.png` | FOCTAIR, patient 2, `FINAL 3X3 SUPERF SANO` | 100.0 |
+| `samples/octa_good.png` | FOCTAIR, patient 2, `FINAL 3X3 SUPERF SANO` | 96.5 |
 
 FOCTAIR (Fluorescein angiography and OCT angiography dataset for
 retinal image registration) is openly available on Zenodo
 (doi:10.5281/zenodo.24341396, CC BY-NC 4.0). The image is reproduced
 here only as an example, with its source named above.
 
-As noted under "Limitations", OCT scoring is **not validated**: the
-fundus-trained model saturates on OCTA images, so this sample's score
-of 100.0 says more about the model than about the image, and no "poor"
-OCT sample is included because no obtainable real OCTA image scores
-low under the current model.
+`samples/octa_poor.png` is a real sOCTA 3×3 mm image labelled
+ungradable by the dataset's expert annotators, showing a visible
+motion artifact (a horizontal band shift across the upper part of the
+image):
+
+| Sample | Source image | Score |
+|---|---|---|
+| `samples/octa_poor.png` | sOCTA-3x3-10k test split, `0/128.png` (ungradable) | 0.0 |
+
+sOCTA-3x3-10k is part of OCTA-25K-IQA-SEG (Wang et al.,
+arXiv:2107.10476), Zenodo 10.5281/zenodo.5075429, CC BY 4.0. Unlike
+the earlier version of this repo — where no real OCTA image scored
+low under the fundus-only model, so no poor OCTA sample could be
+shipped honestly — the poor sample above scores 0.0 under the new
+OCTA model.
 
 ## Why this exists
 
